@@ -1,0 +1,8 @@
+/relayd
+/relayd-asan
+*.o
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+/target/
