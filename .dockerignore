@@ -1,0 +1,7 @@
+# Only send the Makefile and server build inputs, never local keys or databases.
+**
+!Makefile
+!src/
+src/**
+!src/*.c
+!src/*.h
