@@ -24,8 +24,16 @@ docker run -d --name relay --restart unless-stopped -p 3000:3000 \
 curl http://127.0.0.1:3000/healthz
 ```
 
-客户端接入（C）：链接 `librelay.a`，用 `include/relay.h` 的 API 完成
-密钥生成、注册、配对、加密发送、拉取解密；完整可运行示例见
+## 接入
+
+完整接入指南见 [docs/integration.md](docs/integration.md)：概念
+（app_id/设备/配对组/主题）、C 客户端库最小示例（两台设备配对互发，
+可直接编译运行）、三种发送路由、拉取游标与 ack、非 C 语言走 HTTP API
+时必须实现的加密信封细节、接入检查清单。
+
+简而言之：C 应用链接 `librelay.a` 后依次调用
+`relay_client_create → relay_register → relay_pair_create/redeem →
+relay_send_text/bytes → relay_pull`；完整自测示例见
 `examples/relay-client.c`（`make && ./examples/relay-client`）。
 
 ## 配置
