@@ -39,7 +39,8 @@ $(BUILD)/test_crypto: tests/test_crypto.c include/relay.h $(LIB)
 test-crypto: $(BUILD)/test_crypto
 	./$(BUILD)/test_crypto
 
-test: test-crypto
+test: test-crypto relayd
+	python3 tests/integration.py
 
 asan: relayd-asan
 	@if test -d /proc/self/task && ! test -r /proc/$$$$/task; then \

@@ -34,6 +34,8 @@ bool db_open(void) {
         "expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,used INTEGER NOT NULL DEFAULT 0,"
         "PRIMARY KEY(app_id,code));"
         "CREATE INDEX IF NOT EXISTS code_exp ON pairing_codes(expires_at);"
+        "CREATE TABLE IF NOT EXISTS pairing_failures("
+        "device_id TEXT PRIMARY KEY REFERENCES devices(id),attempts INTEGER NOT NULL,expires_at INTEGER NOT NULL);"
         "CREATE TABLE IF NOT EXISTS messages("
         "id INTEGER PRIMARY KEY AUTOINCREMENT,app_id TEXT NOT NULL,sender_id TEXT NOT NULL REFERENCES devices(id),"
         "recipient_id TEXT NOT NULL REFERENCES devices(id),topic TEXT,envelope_json TEXT NOT NULL,"
@@ -100,6 +102,7 @@ void cleanup(void) {
     Id now = time(NULL);
     change(query("DELETE FROM messages WHERE expires_at<=?", "i", now));
     change(query("DELETE FROM pairing_codes WHERE expires_at<=?", "i", now));
+    change(query("DELETE FROM pairing_failures WHERE expires_at<=?", "i", now));
 }
 
 static bool random_hex(char *s, int bytes) {
@@ -188,8 +191,10 @@ int devices(const Device *user, bool peers, Buf *out) {
     return rc == SQLITE_DONE && (peers || count) ? 200 : 500;
 }
 
+enum { PAIRING_SECONDS = 600 };
+
 int pairing_code(const Device *user, Buf *out) {
-    Id expires = time(NULL) + 600;
+    Id expires = time(NULL) + PAIRING_SECONDS;
     for (int i = 0; i < 32; i++) {
         uint32_t num;
         if (RAND_bytes((unsigned char *)&num, sizeof(num)) != 1) return 500;
@@ -216,20 +221,36 @@ int redeem(const Device *user, const char *code, Buf *out) {
     int64_t number;
     if (strlen(code) != 6 || !decimal(code, &number)) return 400;
     if (!execute("BEGIN IMMEDIATE")) return 500;
-    sqlite3_stmt *st = query("SELECT d.group_id FROM pairing_codes p JOIN devices d "
-        "ON p.device_id=d.id AND d.app_id=p.app_id WHERE p.app_id=? AND p.code=? "
-        "AND p.expires_at>? AND p.used=0 AND p.attempts<5", "ssi", user->app, code, (Id)time(NULL));
+    /* Unknown codes have no issuer to charge. Limit only the redeeming device. */
+    Id now = time(NULL);
+    sqlite3_stmt *st = query("SELECT attempts FROM pairing_failures WHERE device_id=? AND expires_at>?",
+                             "si", user->id, now);
     int rc = step(st);
+    int failures = rc == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
+    sqlite3_finalize(st);
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE) return finish(500);
+    if (failures >= 5) return finish(404);
+
+    st = query("SELECT d.group_id FROM pairing_codes p JOIN devices d "
+        "ON p.device_id=d.id AND d.app_id=p.app_id WHERE p.app_id=? AND p.code=? "
+        "AND p.expires_at>? AND p.used=0 AND p.attempts<5", "ssi", user->app, code, now);
+    rc = step(st);
     char group[ID_LEN+1];
     if (rc == SQLITE_ROW && sqlite3_column_bytes(st, 0) == ID_LEN) strcpy(group, text(st, 0));
     else if (rc == SQLITE_ROW) rc = SQLITE_ERROR;
     sqlite3_finalize(st);
-    if (rc != SQLITE_ROW) return finish(rc == SQLITE_DONE ? 404 : 500);
+    if (rc == SQLITE_DONE) {
+        bool ok = change(query("INSERT OR REPLACE INTO pairing_failures(device_id,attempts,expires_at) VALUES(?,?,?)",
+                               "sii", user->id, (Id)failures + 1, now + PAIRING_SECONDS));
+        return finish(ok ? 404 : 500);
+    }
+    if (rc != SQLITE_ROW) return finish(500);
     if (!strcmp(group, user->group)) {
         bool ok = change(query("UPDATE pairing_codes SET attempts=attempts+1,used=(attempts+1>=5) "
                                "WHERE app_id=? AND code=?", "ss", user->app, code));
         return finish(ok ? 400 : 500);
     }
+    if (failures && !change(query("DELETE FROM pairing_failures WHERE device_id=?", "s", user->id))) return finish(500);
     if (!change(query("UPDATE devices SET group_id=? WHERE id=? AND app_id=?", "sss", group, user->id, user->app)) ||
         !change(query("UPDATE pairing_codes SET used=1 WHERE app_id=? AND code=?", "ss", user->app, code))) return finish(500);
     printbuf(out, "{\"group_id\":\"%s\"}", group);
