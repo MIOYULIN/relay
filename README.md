@@ -26,15 +26,22 @@ curl http://127.0.0.1:3000/healthz
 
 ## 接入
 
-完整接入指南见 [docs/integration.md](docs/integration.md)：概念
-（app_id/设备/配对组/主题）、C 客户端库最小示例（两台设备配对互发，
-可直接编译运行）、三种发送路由、拉取游标与 ack、非 C 语言走 HTTP API
-时必须实现的加密信封细节、接入检查清单。
+本机中继启动后，在仓库根目录运行[三设备自测](examples/relay-client.c)：
 
-简而言之：C 应用链接 `librelay.a` 后依次调用
-`relay_client_create → relay_register → relay_pair_create/redeem →
-relay_send_text/bytes → relay_pull`；完整自测示例见
-`examples/relay-client.c`（`make && ./examples/relay-client`）。
+```bash
+make example
+./examples/relay-client http://127.0.0.1:3000
+```
+
+各设备用同一 `app_id` 注册并配对，按接收者公钥分别加密。接收端按游标
+拉取，解密并处理成功后再 ack。WebSocket 可用于通知接收端补拉。
+
+- **C 应用**：引入 `<relay.h>`，链接 `librelay.a -lcrypto`。库仅支持
+  `http://`，请走回环地址或认证隧道；重启后不能用私钥恢复注册身份。
+- **其他语言**：走 HTTP API，自行保管私钥和 token，实现 v1 信封的加密、认证解密和防重放。
+
+[接入指南](docs/integration.md) 提供双终端互发程序、三种路由、游标与 ack
+恢复策略，以及可直接运行的 curl 和加解密示例。
 
 ## 配置
 
