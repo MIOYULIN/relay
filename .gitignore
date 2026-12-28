@@ -1,5 +1,7 @@
 /relayd
 /relayd-asan
+/librelay.a
+/examples/relay-client
 *.o
 *.sqlite*
 *.db
